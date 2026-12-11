@@ -69,9 +69,20 @@ export default function Page() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ appointment_id: cleanId, phone }),
       });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.message);
-      setResult(j);
+      const j = (await r.json().catch(() => ({}))) as {
+        appointment?: {
+          appointment_number: string;
+          status: string;
+          appointment_date: string;
+          appointment_time: string;
+          doctor: string;
+          hospital: string;
+        };
+        demo?: boolean;
+        message?: string;
+      };
+      if (!r.ok || !j.appointment) throw new Error(j.message || 'Unable to check status.');
+      setResult({ appointment: j.appointment, demo: j.demo });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to check status.');
     } finally {

@@ -11,6 +11,7 @@ import {
   Clock3,
   Loader2,
   LogOut,
+  Menu,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -19,6 +20,7 @@ import {
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import {
   collection,
@@ -139,6 +141,7 @@ export default function StaffPortal() {
   const [granting, setGranting] = useState(false);
   const [staffError, setStaffError] = useState('');
   const [staffNotice, setStaffNotice] = useState('');
+  const [confirmRevokeKey, setConfirmRevokeKey] = useState<string | null>(null);
 
   const loadClinicalData = useCallback(async () => {
     if (!user?.emailVerified || !isStaff) return;
@@ -423,6 +426,7 @@ export default function StaffPortal() {
   async function revokeStaffAccess(member: StaffAccessRecord) {
     if (!isOwner) return;
     setStaffError('');
+    setConfirmRevokeKey(null);
     try {
       await deleteDoc(doc(db, 'staff_access', member.staffKey));
       setStaffMembers((prev) => prev.filter((m) => m.staffKey !== member.staffKey));
@@ -619,9 +623,18 @@ export default function StaffPortal() {
             <span className="eyebrow">Owner permission required</span>
             <h1>Restricted to owner-authorised doctors and staff</h1>
             <p>
-              You are signed in as <strong>{user.email}</strong>, which is a patient account without
-              clinical staff authorisation. Only the hospital owner and owner-approved doctors/staff
-              can view patient records here.
+              {!user.emailVerified ? (
+                <>
+                  Your Google account email (<strong>{user.email}</strong>) is not marked as verified.
+                  Verify your email address with Google before accessing clinical records.
+                </>
+              ) : (
+                <>
+                  You are signed in as <strong>{user.email}</strong>, which is a patient account without
+                  clinical staff authorisation. Only the hospital owner and owner-approved doctors/staff
+                  can view patient records here.
+                </>
+              )}
             </p>
             <div className="hero-buttons" style={{ marginTop: 22 }}>
               <Link href="/auth" className="btn btn-primary">
@@ -659,14 +672,28 @@ export default function StaffPortal() {
           </b>
         </div>
         <nav>
-          <a className="active" href="#appointments">
+          <a className="active" href="#appointments" onClick={() => setMenuOpen(false)}>
             Patient appointments
           </a>
-          <a href="#patients">Registered patients</a>
-          {isOwner && <a href="#owner-access">Owner staff access</a>}
-          {isAdmin && <Link href="/admin">Operations admin</Link>}
-          <Link href="/auth">Patient portal</Link>
-          <Link href="/">Public website</Link>
+          <a href="#patients" onClick={() => setMenuOpen(false)}>
+            Registered patients
+          </a>
+          {isOwner && (
+            <a href="#owner-access" onClick={() => setMenuOpen(false)}>
+              Owner staff access
+            </a>
+          )}
+          {isAdmin && (
+            <Link href="/admin" onClick={() => setMenuOpen(false)}>
+              Operations admin
+            </Link>
+          )}
+          <Link href="/auth" onClick={() => setMenuOpen(false)}>
+            Patient portal
+          </Link>
+          <Link href="/" onClick={() => setMenuOpen(false)}>
+            Public website
+          </Link>
         </nav>
         <button
           className="admin-user"
@@ -687,11 +714,11 @@ export default function StaffPortal() {
         <header className="admin-top">
           <button
             className="icon-button"
-            aria-label="Open clinical menu"
+            aria-label={menuOpen ? 'Close clinical menu' : 'Open clinical menu'}
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((v) => !v)}
           >
-            <Stethoscope />
+            {menuOpen ? <X /> : <Menu />}
           </button>
           <div>
             <span className="eyebrow">
@@ -734,7 +761,7 @@ export default function StaffPortal() {
           <div className="admin-metric">
             <ShieldCheck />
             <span>{isOwner ? 'Authorised staff' : 'Access role'}</span>
-            <strong>{isOwner ? staffMembers.filter((s) => s.status === 'active').length : staffRole}</strong>
+            <strong>{isOwner ? staffMembers.filter((s) => s.status === 'active').length : roleLabel}</strong>
           </div>
         </section>
 
@@ -803,6 +830,11 @@ export default function StaffPortal() {
                           <strong>{apt.patientName}</strong>
                           <small>{apt.patientPhone}</small>
                           {apt.patientEmail && <small>{apt.patientEmail}</small>}
+                          {(apt.gender || apt.dob) && (
+                            <small>
+                              {[apt.gender, apt.dob ? `DOB: ${apt.dob}` : ''].filter(Boolean).join(' · ')}
+                            </small>
+                          )}
                           {apt.reason && <small>Reason: {apt.reason}</small>}
                         </td>
                         <td>
@@ -848,6 +880,29 @@ export default function StaffPortal() {
                               onClick={() => updateAppointment(apt, {})}
                             >
                               Save
+                            </button>
+                          </div>
+                          <div className="admin-reschedule" style={{ marginTop: 6, gridTemplateColumns: '1fr auto' }}>
+                            <input
+                              aria-label={`Clinical notes for ${apt.appointmentNumber}`}
+                              placeholder="Clinical note…"
+                              disabled={!canModify}
+                              maxLength={1000}
+                              value={apt.staffNotes || ''}
+                              onChange={(e) =>
+                                setAppointments((prev) =>
+                                  prev.map((row) =>
+                                    row.id === apt.id ? { ...row, staffNotes: e.target.value } : row
+                                  )
+                                )
+                              }
+                            />
+                            <button
+                              type="button"
+                              disabled={!canModify}
+                              onClick={() => updateAppointment(apt, { staffNotes: apt.staffNotes || '' })}
+                            >
+                              Save note
                             </button>
                           </div>
                         </td>
@@ -1088,14 +1143,29 @@ export default function StaffPortal() {
                               <button type="button" onClick={() => toggleStaffStatus(m)}>
                                 {m.status === 'active' ? 'Suspend' : 'Activate'}
                               </button>
-                              <button
-                                type="button"
-                                className="danger"
-                                aria-label={`Revoke ${m.email}`}
-                                onClick={() => revokeStaffAccess(m)}
-                              >
-                                <Trash2 size={14} /> Revoke
-                              </button>
+                              {confirmRevokeKey === m.staffKey ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="danger"
+                                    onClick={() => revokeStaffAccess(m)}
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button type="button" onClick={() => setConfirmRevokeKey(null)}>
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="danger"
+                                  aria-label={`Revoke ${m.email}`}
+                                  onClick={() => setConfirmRevokeKey(m.staffKey)}
+                                >
+                                  <Trash2 size={14} /> Revoke
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>

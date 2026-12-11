@@ -20,6 +20,14 @@ import {
 
 const steps = ['Care location', 'Specialist', 'Consultation', 'Date & time', 'Patient details', 'Review'];
 
+const MOBILE_REGEX = /^(?:\+91)?[6-9]\d{9}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function getIstDateOffset(days: number): string {
+  const target = new Date(Date.now() + days * 86_400_000);
+  return target.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
 export default function AppointmentForm({
   hospitals,
   specialties,
@@ -94,7 +102,30 @@ export default function AppointmentForm({
   }, [authReady, profileReady, user, hospitals, presetHospital, preset]);
 
   const set = (k: string, v: string) => {
-    setData((d) => ({ ...d, [k]: v }));
+    setData((d) => {
+      const nextState: Record<string, string> = { ...d, [k]: v };
+      if (k === 'hospital' || k === 'specialty') {
+        const nextHospital = k === 'hospital' ? v : d.hospital;
+        const nextSpecialty = k === 'specialty' ? v : d.specialty;
+        const stillMatches = doctors.some(
+          (docItem) =>
+            docItem.id === d.doctor &&
+            (!nextHospital || !docItem.hospital_id || docItem.hospital_id === nextHospital) &&
+            (!nextSpecialty || !docItem.specialty_id || docItem.specialty_id === nextSpecialty)
+        );
+        if (!stillMatches) {
+          nextState.doctor = '';
+          nextState.date = '';
+          nextState.time = '';
+          setSlots([]);
+        }
+      } else if (k === 'doctor') {
+        nextState.date = '';
+        nextState.time = '';
+        setSlots([]);
+      }
+      return nextState;
+    });
     setError('');
   };
 
@@ -113,17 +144,18 @@ export default function AppointmentForm({
     setData((d) => ({ ...d, date, time: '' }));
     setError('');
     setSlots([]);
-    if (!date || !data.doctor || !data.hospital) {
+    if (!date) return;
+    if (!data.doctor || !data.hospital) {
       setError('Choose a hospital and doctor before selecting a date.');
       return;
     }
     setSlotLoading(true);
     try {
       const r = await fetch(
-        `/api/availability?doctor=${encodeURIComponent(data.doctor)}&hospital=${encodeURIComponent(data.hospital)}&date=${date}`
+        `/api/availability?doctor=${encodeURIComponent(data.doctor)}&hospital=${encodeURIComponent(data.hospital)}&date=${encodeURIComponent(date)}`
       );
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.message);
+      const j = (await r.json().catch(() => ({}))) as { slots?: string[]; message?: string };
+      if (!r.ok) throw new Error(j.message || 'Could not load appointment times. Please retry.');
       setSlots(j.slots || []);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load appointment times. Please retry.');
@@ -133,17 +165,38 @@ export default function AppointmentForm({
   }
 
   function next() {
-    const valid = [
-      data.hospital,
-      data.doctor,
-      data.consultation_type,
-      data.date && data.time,
-      data.full_name && data.mobile,
-      true,
-    ][step];
-    if (!valid) {
-      setError('Please complete the required information before continuing.');
+    if (step === 0 && !data.hospital) {
+      setError('Select a hospital location to continue.');
       return;
+    }
+    if (step === 1 && !data.doctor) {
+      setError('Select a specialist doctor before continuing.');
+      return;
+    }
+    if (step === 2 && !data.consultation_type) {
+      setError('Choose a consultation type to continue.');
+      return;
+    }
+    if (step === 3 && (!data.date || !data.time)) {
+      setError('Choose both an appointment date and an available time slot.');
+      return;
+    }
+    if (step === 4) {
+      const cleanName = (data.full_name || '').trim();
+      const cleanMobile = (data.mobile || '').replace(/[\s-]/g, '');
+      const cleanEmail = (data.email || '').trim();
+      if (cleanName.length < 2) {
+        setError('Enter the patient’s full name (at least 2 characters).');
+        return;
+      }
+      if (!MOBILE_REGEX.test(cleanMobile)) {
+        setError('Enter a valid 10-digit Indian mobile number (e.g. 9876543210 or +919876543210).');
+        return;
+      }
+      if (cleanEmail && !EMAIL_REGEX.test(cleanEmail)) {
+        setError('Enter a valid email address or leave the email field blank.');
+        return;
+      }
     }
     setStep((s) => Math.min(5, s + 1));
     setError('');
@@ -166,8 +219,14 @@ export default function AppointmentForm({
         },
         body: JSON.stringify(data),
       });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.message);
+      const j = (await r.json().catch(() => ({}))) as {
+        appointmentId?: string;
+        message?: string;
+        details?: Record<string, string>;
+      };
+      if (!r.ok || !j.appointmentId) {
+        throw new Error(j.message || 'Unable to complete your booking right now.');
+      }
 
       const hospital = hospitals.find((h) => h.id === data.hospital);
       const doctor = doctors.find((d) => d.id === data.doctor);
@@ -393,7 +452,7 @@ export default function AppointmentForm({
               <input
                 aria-label="Appointment date"
                 type="date"
-                min={new Date(Date.now() + 86400000).toISOString().split('T')[0]}
+                min={getIstDateOffset(1)}
                 value={data.date || ''}
                 onChange={(e) => loadSlots(e.target.value)}
               />
@@ -471,7 +530,7 @@ export default function AppointmentForm({
               <input
                 aria-label="Date of birth"
                 type="date"
-                max={new Date().toISOString().split('T')[0]}
+                max={getIstDateOffset(0)}
                 value={data.dob || ''}
                 onChange={(e) => set('dob', e.target.value)}
               />

@@ -206,6 +206,7 @@ export default function AuthExperience({
   // Patient appointments
   const [appointments, setAppointments] = useState<PatientAppointmentDoc[]>([]);
   const [appointmentsError, setAppointmentsError] = useState('');
+  const [appointmentsNotice, setAppointmentsNotice] = useState('');
   const [cancellingId, setCancellingId] = useState('');
 
   // Saved care items
@@ -368,6 +369,7 @@ export default function AuthExperience({
     if (!user || !user.emailVerified) return;
     setCancellingId(id);
     setAppointmentsError('');
+    setAppointmentsNotice('');
     const before = appointments;
     setAppointments((prev) =>
       prev.map((apt) => (apt.id === id ? { ...apt, status: 'cancelled' } : apt))
@@ -377,6 +379,7 @@ export default function AuthExperience({
         status: 'cancelled',
         updatedAt: serverTimestamp(),
       });
+      setAppointmentsNotice(`Appointment ${id} cancelled.`);
     } catch (err) {
       setAppointments(before);
       setAppointmentsError(
@@ -890,7 +893,11 @@ export default function AuthExperience({
                             <input
                               id="auth-display-name"
                               value={displayName}
-                              onChange={(e) => setDisplayName(e.target.value)}
+                              onChange={(e) => {
+                                setDisplayName(e.target.value);
+                                setProfileNotice('');
+                                setProfileError('');
+                              }}
                               maxLength={120}
                               required
                             />
@@ -902,7 +909,11 @@ export default function AuthExperience({
                               type="tel"
                               placeholder="+91 98765 43210"
                               value={phone}
-                              onChange={(e) => setPhone(e.target.value)}
+                              onChange={(e) => {
+                                setPhone(e.target.value);
+                                setProfileNotice('');
+                                setProfileError('');
+                              }}
                               maxLength={24}
                             />
                           </div>
@@ -911,7 +922,11 @@ export default function AuthExperience({
                             <select
                               id="auth-hospital"
                               value={preferredHospital}
-                              onChange={(e) => setPreferredHospital(e.target.value)}
+                              onChange={(e) => {
+                                setPreferredHospital(e.target.value);
+                                setProfileNotice('');
+                                setProfileError('');
+                              }}
                             >
                               {HOSPITALS.map((h) => (
                                 <option key={h} value={h}>
@@ -925,7 +940,11 @@ export default function AuthExperience({
                             <select
                               id="auth-language"
                               value={preferredLanguage}
-                              onChange={(e) => setPreferredLanguage(e.target.value)}
+                              onChange={(e) => {
+                                setPreferredLanguage(e.target.value);
+                                setProfileNotice('');
+                                setProfileError('');
+                              }}
                             >
                               {LANGUAGES.map((lang) => (
                                 <option key={lang} value={lang}>
@@ -983,6 +1002,13 @@ export default function AuthExperience({
                         <div className="form-error" role="alert">
                           <AlertTriangle size={18} />
                           <span>{appointmentsError}</span>
+                        </div>
+                      )}
+
+                      {appointmentsNotice && (
+                        <div className="auth-success" role="status">
+                          <CheckCircle2 size={18} />
+                          <span>{appointmentsNotice}</span>
                         </div>
                       )}
 

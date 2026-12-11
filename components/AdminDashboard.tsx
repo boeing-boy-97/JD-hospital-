@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   CalendarDays,
@@ -12,11 +13,14 @@ import {
   Search,
   Bell,
   Menu,
+  X,
 } from 'lucide-react';
+import { collection, doc, getDocs, limit, query as fsQuery, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { browserSupabase } from '@/lib/supabase-browser';
-import { logOut } from '@/lib/firebase';
-import { BrandMark } from '@/components/SiteShell';
+import { db, logOut } from '@/lib/firebase';
+import { handleFirestoreError, OperationType } from '@/lib/firestore-errors';
 import { doctors as demoDoctors, hospitals as demoHospitals, packages as demoPackages } from '@/lib/data';
+import { BrandMark } from '@/components/SiteShell';
 
 type A = {
   id: string;
@@ -29,41 +33,13 @@ type A = {
   hospitals?: { name: string } | null;
 };
 
-function buildDemoAppointments(): A[] {
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
-  return [
-    {
-      id: 'demo-apt-1',
-      appointment_number: 'APT-2026-004821',
-      patient_name: 'Aarav Deshmukh',
-      appointment_date: today,
-      appointment_time: '10:30',
-      status: 'confirmed',
-      doctors: { name: demoDoctors[0]?.name || 'Dr. Ananya Rao' },
-      hospitals: { name: demoHospitals[0]?.name || 'JD Hospital Nagpur' },
-    },
-    {
-      id: 'demo-apt-2',
-      appointment_number: 'APT-2026-004822',
-      patient_name: 'Meera Kulkarni',
-      appointment_date: today,
-      appointment_time: '11:30',
-      status: 'pending',
-      doctors: { name: demoDoctors[1]?.name || 'Dr. Vikram Sethi' },
-      hospitals: { name: demoHospitals[1]?.name || 'JD Hospital Pune' },
-    },
-    {
-      id: 'demo-apt-3',
-      appointment_number: 'APT-2026-004823',
-      patient_name: 'Rohan Joshi',
-      appointment_date: today,
-      appointment_time: '14:00',
-      status: 'completed',
-      doctors: { name: demoDoctors[2]?.name || 'Dr. Kavita Nair' },
-      hospitals: { name: demoHospitals[2]?.name || 'JD Hospital Mumbai' },
-    },
-  ];
-}
+type EnquirySummary = {
+  id: string;
+  reference_number: string;
+  name: string;
+  subject: string;
+  status: string;
+};
 
 export default function AdminDashboard({
   email,
@@ -72,95 +48,117 @@ export default function AdminDashboard({
   email: string;
   demoMode?: boolean;
 }) {
-  const [list, setList] = useState<A[]>(() => (demoMode ? buildDemoAppointments() : []));
+  const [list, setList] = useState<A[]>([]);
   const [counts, setCounts] = useState(() =>
     demoMode
       ? {
           doctors: demoDoctors.length,
           hospitals: demoHospitals.length,
-          articles: 3,
+          articles: 6,
           packages: demoPackages.length,
         }
       : { doctors: 0, hospitals: 0, articles: 0, packages: 0 }
   );
-  const [enquiries, setEnquiries] = useState<any[]>(() =>
-    demoMode
-      ? [
-          {
-            id: 'enq-1',
-            reference_number: 'ENQ-2026-10421',
-            name: 'Priya Sharma',
-            subject: 'Preventive checkup scheduling',
-            status: 'pending',
-          },
-          {
-            id: 'enq-2',
-            reference_number: 'ENQ-2026-10422',
-            name: 'Nikhil Verma',
-            subject: 'Cashless insurance desk query',
-            status: 'pending',
-          },
-        ]
-      : []
-  );
-  const [loading, setLoading] = useState(!demoMode);
+  const [enquiries, setEnquiries] = useState<EnquirySummary[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const router = useRouter();
 
+  const fetchFirebaseAppointments = useCallback(async (): Promise<A[]> => {
+    const snap = await getDocs(fsQuery(collection(db, 'appointments'), limit(100)));
+    return snap.docs
+      .map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          appointment_number: String(x.appointmentNumber || d.id),
+          patient_name: String(x.patientName || 'Patient'),
+          appointment_date: String(x.appointmentDate || ''),
+          appointment_time: String(x.appointmentTime || ''),
+          status: String(x.status || 'pending'),
+          doctors: { name: String(x.doctorName || 'Specialist') },
+          hospitals: { name: String(x.hospitalName || 'JD Hospital') },
+        };
+      })
+      .sort((a, b) => b.appointment_date.localeCompare(a.appointment_date));
+  }, []);
+
   async function load() {
     setLoading(true);
     setError('');
+    setNotice('');
     if (demoMode) {
-      setList(buildDemoAppointments());
-      setCounts({
-        doctors: demoDoctors.length,
-        hospitals: demoHospitals.length,
-        articles: 3,
-        packages: demoPackages.length,
-      });
-      setEnquiries([
-        {
-          id: 'enq-1',
-          reference_number: 'ENQ-2026-10421',
-          name: 'Priya Sharma',
-          subject: 'Preventive checkup scheduling',
-          status: 'pending',
-        },
-        {
-          id: 'enq-2',
-          reference_number: 'ENQ-2026-10422',
-          name: 'Nikhil Verma',
-          subject: 'Cashless insurance desk query',
-          status: 'pending',
-        },
-      ]);
-      setLoading(false);
+      try {
+        const rows = await fetchFirebaseAppointments();
+        setList(rows);
+        setCounts({
+          doctors: demoDoctors.length,
+          hospitals: demoHospitals.length,
+          articles: 6,
+          packages: demoPackages.length,
+        });
+      } catch (err) {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'appointments');
+        } catch {
+          // Structured diagnostic logged.
+        }
+        setError('Could not load appointments from Firestore.');
+      } finally {
+        setLoading(false);
+      }
       return;
     }
     try {
       const r = await fetch('/api/admin/appointments');
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.message);
+      const j = (await r.json().catch(() => ({}))) as {
+        appointments?: A[];
+        contentCounts?: typeof counts;
+        recentEnquiries?: EnquirySummary[];
+        message?: string;
+      };
+      if (!r.ok) throw new Error(j.message || 'Could not load appointments.');
       setList(j.appointments || []);
       setCounts(j.contentCounts || { doctors: 0, hospitals: 0, articles: 0, packages: 0 });
       setEnquiries(j.recentEnquiries || []);
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Could not load appointments.');
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    if (demoMode) return;
     let active = true;
+    if (demoMode) {
+      fetchFirebaseAppointments()
+        .then((rows) => {
+          if (active) setList(rows);
+        })
+        .catch((err) => {
+          try {
+            handleFirestoreError(err, OperationType.LIST, 'appointments');
+          } catch {
+            // Structured diagnostic logged.
+          }
+          if (active) setError('Could not load appointments from Firestore.');
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }
+
     fetch('/api/admin/appointments')
-      .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
+      .then((r) => r.json().catch(() => ({})).then((j) => ({ ok: r.ok, j })))
       .then(({ ok, j }) => {
         if (!active) return;
-        if (!ok) throw new Error(j.message);
+        if (!ok) throw new Error(j.message || 'Could not load appointments.');
         setList(j.appointments || []);
         setCounts(j.contentCounts || { doctors: 0, hospitals: 0, articles: 0, packages: 0 });
         setEnquiries(j.recentEnquiries || []);
@@ -174,12 +172,31 @@ export default function AdminDashboard({
     return () => {
       active = false;
     };
-  }, [demoMode]);
+  }, [demoMode, fetchFirebaseAppointments]);
 
   async function update(id: string, status: string) {
     const before = list;
+    setError('');
+    setNotice('');
     setList((x) => x.map((a) => (a.id === id ? { ...a, status } : a)));
-    if (demoMode) return;
+    if (demoMode) {
+      try {
+        await updateDoc(doc(db, 'appointments', id), {
+          status,
+          updatedAt: serverTimestamp(),
+        });
+        setNotice(`Updated ${id} to ${status}.`);
+      } catch (err) {
+        try {
+          handleFirestoreError(err, OperationType.UPDATE, `appointments/${id}`);
+        } catch {
+          // Structured diagnostic logged.
+        }
+        setList(before);
+        setError('The appointment could not be updated. Please retry.');
+      }
+      return;
+    }
     const r = await fetch('/api/admin/appointments', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -192,7 +209,27 @@ export default function AdminDashboard({
   }
 
   async function saveSchedule(a: A) {
-    if (demoMode) return;
+    setError('');
+    setNotice('');
+    if (demoMode) {
+      try {
+        await updateDoc(doc(db, 'appointments', a.id), {
+          status: a.status,
+          appointmentDate: a.appointment_date,
+          appointmentTime: String(a.appointment_time).slice(0, 5),
+          updatedAt: serverTimestamp(),
+        });
+        setNotice(`Saved schedule for ${a.appointment_number}.`);
+      } catch (err) {
+        try {
+          handleFirestoreError(err, OperationType.UPDATE, `appointments/${a.id}`);
+        } catch {
+          // Structured diagnostic logged.
+        }
+        setError('The new appointment time could not be saved.');
+      }
+      return;
+    }
     const r = await fetch('/api/admin/appointments', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -225,7 +262,7 @@ export default function AdminDashboard({
   );
 
   return (
-    <div className="admin-layout">
+    <div className="admin-layout" id="dashboard">
       <aside className={`admin-sidebar ${menuOpen ? 'open' : ''}`}>
         <div className="admin-brand">
           <BrandMark />
@@ -242,9 +279,14 @@ export default function AdminDashboard({
             ['Patient portal', '/auth'],
             ['Public website', '/'],
           ].map(([x, href], i) => (
-            <a className={i === 1 ? 'active' : ''} href={href} key={x}>
+            <Link
+              className={i === 1 ? 'active' : ''}
+              href={href}
+              key={x}
+              onClick={() => setMenuOpen(false)}
+            >
               {x}
-            </a>
+            </Link>
           ))}
         </nav>
         <button
@@ -268,11 +310,11 @@ export default function AdminDashboard({
         <header className="admin-top">
           <button
             className="icon-button"
-            aria-label="Open admin menu"
+            aria-label={menuOpen ? 'Close admin menu' : 'Open admin menu'}
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((v) => !v)}
           >
-            <Menu />
+            {menuOpen ? <X /> : <Menu />}
           </button>
           <div>
             <span className="eyebrow">Care operations</span>
@@ -296,8 +338,19 @@ export default function AdminDashboard({
 
         {demoMode && (
           <div className="notice" style={{ marginTop: 18 }}>
-            <strong>Firebase Auth active:</strong> Signed in as {email}. Displaying demonstration
-            operational records while Supabase is not configured.
+            <strong>Live Firebase Workspace:</strong> Signed in as {email}. Synchronised with live
+            patient bookings in Firestore. For full patient contact details and staff roster
+            controls, open the{' '}
+            <Link href="/staff" className="auth-inline-link">
+              Doctor &amp; Staff Portal
+            </Link>
+            .
+          </div>
+        )}
+        {notice && (
+          <div className="auth-success" role="status" style={{ marginTop: 14 }}>
+            <CheckCircle2 size={18} />
+            <span>{notice}</span>
           </div>
         )}
 
