@@ -8,11 +8,16 @@ import { handleFirestoreError, OperationType } from '@/lib/firestore-errors';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'bansods685@gmail.com';
 
+export type StaffRoleType = 'owner' | 'admin' | 'doctor' | 'staff' | 'patient';
+
 interface FirebaseContextValue {
   user: User | null;
   authReady: boolean;
   profileReady: boolean;
+  isOwner: boolean;
   isAdmin: boolean;
+  isStaff: boolean;
+  staffRole: StaffRoleType;
   adminChecked: boolean;
 }
 
@@ -20,12 +25,19 @@ const FirebaseContext = createContext<FirebaseContextValue>({
   user: null,
   authReady: false,
   profileReady: false,
+  isOwner: false,
   isAdmin: false,
+  isStaff: false,
+  staffRole: 'patient',
   adminChecked: false,
 });
 
 export function useFirebaseAuth() {
   return useContext(FirebaseContext);
+}
+
+export function normalizeStaffKey(email: string): string {
+  return email.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 128);
 }
 
 interface ErrorBoundaryState {
@@ -124,23 +136,60 @@ async function ensureUserProfiles(user: User) {
   }
 }
 
-async function resolveAdminRole(user: User): Promise<boolean> {
-  if (!user.emailVerified) return false;
-  if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL) return true;
-  const adminPath = `admins/${user.uid}`;
-  try {
-    const snap = await getDoc(doc(db, 'admins', user.uid));
-    return snap.exists();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, adminPath);
+async function resolveAccessRoles(user: User): Promise<{
+  isOwner: boolean;
+  isAdmin: boolean;
+  isStaff: boolean;
+  staffRole: StaffRoleType;
+}> {
+  if (!user.emailVerified || !user.email) {
+    return { isOwner: false, isAdmin: false, isStaff: false, staffRole: 'patient' };
   }
+
+  const emailLower = user.email.toLowerCase();
+  if (emailLower === BOOTSTRAPPED_ADMIN_EMAIL) {
+    return { isOwner: true, isAdmin: true, isStaff: true, staffRole: 'owner' };
+  }
+
+  let isAdminDoc = false;
+  try {
+    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+    isAdminDoc = adminSnap.exists();
+  } catch {
+    isAdminDoc = false;
+  }
+
+  let staffDocRole: 'doctor' | 'staff' | null = null;
+  const staffKey = normalizeStaffKey(emailLower);
+  try {
+    const staffSnap = await getDoc(doc(db, 'staff_access', staffKey));
+    if (staffSnap.exists()) {
+      const data = staffSnap.data();
+      if (data.status === 'active' && String(data.email || '').toLowerCase() === emailLower) {
+        staffDocRole = data.role === 'doctor' ? 'doctor' : 'staff';
+      }
+    }
+  } catch {
+    staffDocRole = null;
+  }
+
+  if (isAdminDoc) {
+    return { isOwner: false, isAdmin: true, isStaff: true, staffRole: 'admin' };
+  }
+  if (staffDocRole) {
+    return { isOwner: false, isAdmin: false, isStaff: true, staffRole: staffDocRole };
+  }
+  return { isOwner: false, isAdmin: false, isStaff: false, staffRole: 'patient' };
 }
 
 export default function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
+  const [isOwner, setIsOwner] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isStaff, setIsStaff] = useState(false);
+  const [staffRole, setStaffRole] = useState<StaffRoleType>('patient');
   const [adminChecked, setAdminChecked] = useState(false);
 
   useEffect(() => {
@@ -152,7 +201,10 @@ export default function FirebaseProvider({ children }: { children: React.ReactNo
 
       if (!nextUser) {
         setProfileReady(true);
+        setIsOwner(false);
         setIsAdmin(false);
+        setIsStaff(false);
+        setStaffRole('patient');
         setAdminChecked(true);
         return;
       }
@@ -169,15 +221,21 @@ export default function FirebaseProvider({ children }: { children: React.ReactNo
       }
 
       try {
-        const adminStatus = await resolveAdminRole(nextUser);
+        const roles = await resolveAccessRoles(nextUser);
         if (active) {
-          setIsAdmin(adminStatus);
+          setIsOwner(roles.isOwner);
+          setIsAdmin(roles.isAdmin);
+          setIsStaff(roles.isStaff);
+          setStaffRole(roles.staffRole);
           setAdminChecked(true);
         }
       } catch (err) {
-        console.error('[auth] admin check failed:', err);
+        console.error('[auth] role check failed:', err);
         if (active) {
+          setIsOwner(false);
           setIsAdmin(false);
+          setIsStaff(false);
+          setStaffRole('patient');
           setAdminChecked(true);
         }
       }
@@ -190,7 +248,9 @@ export default function FirebaseProvider({ children }: { children: React.ReactNo
   }, []);
 
   return (
-    <FirebaseContext.Provider value={{ user, authReady, profileReady, isAdmin, adminChecked }}>
+    <FirebaseContext.Provider
+      value={{ user, authReady, profileReady, isOwner, isAdmin, isStaff, staffRole, adminChecked }}
+    >
       {children}
     </FirebaseContext.Provider>
   );

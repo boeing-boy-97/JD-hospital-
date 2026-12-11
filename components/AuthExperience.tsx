@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,7 +10,6 @@ import {
   Building2,
   CalendarDays,
   CheckCircle2,
-  HeartPulse,
   Loader2,
   LogOut,
   Save,
@@ -19,6 +18,7 @@ import {
   Trash2,
   UserCheck,
   AlertTriangle,
+  XCircle,
 } from 'lucide-react';
 import {
   collection,
@@ -53,6 +53,17 @@ interface SavedCareDoc {
   slug: string;
   title: string;
   subtitle?: string;
+}
+
+interface PatientAppointmentDoc {
+  id: string;
+  appointmentNumber: string;
+  doctorName: string;
+  hospitalName: string;
+  appointmentDate: string;
+  appointmentTime: string;
+  consultationType: string;
+  status: string;
 }
 
 const HOSPITALS = demoHospitals.map((h) => h.name);
@@ -172,9 +183,12 @@ export default function AuthExperience({
   dedicatedAdminView?: boolean;
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const rawNext = searchParams.get('next') || '';
+  const safeNext = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '';
+
   const { user, authReady, profileReady, isAdmin, adminChecked } = useFirebaseAuth();
 
-  const [mode, setMode] = useState<AuthPortalMode>(initialMode);
   const [signingIn, setSigningIn] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -189,11 +203,18 @@ export default function AuthExperience({
   const [profileNotice, setProfileNotice] = useState('');
   const [profileError, setProfileError] = useState('');
 
+  // Patient appointments
+  const [appointments, setAppointments] = useState<PatientAppointmentDoc[]>([]);
+  const [appointmentsError, setAppointmentsError] = useState('');
+  const [cancellingId, setCancellingId] = useState('');
+
   // Saved care items
   const [savedItems, setSavedItems] = useState<SavedCareDoc[]>([]);
   const [selectedCareKey, setSelectedCareKey] = useState(DOCTOR_OPTIONS[0]?.key || '');
   const [savingCare, setSavingCare] = useState(false);
   const [careError, setCareError] = useState('');
+
+  const isAdminOnlyView = dedicatedAdminView || initialMode === 'admin';
 
   useEffect(() => {
     if (redirectAdminOnSuccess && authReady && adminChecked && user && isAdmin) {
@@ -202,7 +223,7 @@ export default function AuthExperience({
   }, [redirectAdminOnSuccess, authReady, adminChecked, user, isAdmin, router]);
 
   useEffect(() => {
-    if (!authReady || !profileReady || !user || dedicatedAdminView) return;
+    if (!authReady || !profileReady || !user || isAdminOnlyView) return;
 
     let active = true;
     const uid = user.uid;
@@ -216,6 +237,7 @@ export default function AuthExperience({
       setProfileLoading(true);
       setProfileError('');
       setCareError('');
+      setAppointmentsError('');
 
       try {
         const publicSnap = await getDoc(doc(db, 'users', uid, 'public', 'profile'));
@@ -247,6 +269,41 @@ export default function AuthExperience({
       }
 
       try {
+        const aptQuery = query(
+          collection(db, 'appointments'),
+          where('patientUid', '==', uid),
+          limit(20)
+        );
+        const aptSnap = await getDocs(aptQuery);
+        if (active) {
+          const rows = aptSnap.docs
+            .map((d) => ({
+              id: d.id,
+              appointmentNumber: String(d.data().appointmentNumber || d.id),
+              doctorName: String(d.data().doctorName || 'Specialist'),
+              hospitalName: String(d.data().hospitalName || 'JD Hospital'),
+              appointmentDate: String(d.data().appointmentDate || ''),
+              appointmentTime: String(d.data().appointmentTime || ''),
+              consultationType: String(d.data().consultationType || 'In-person'),
+              status: String(d.data().status || 'pending'),
+            }))
+            .sort((a, b) => b.appointmentDate.localeCompare(a.appointmentDate));
+          setAppointments(rows);
+        }
+      } catch (err) {
+        if (active) {
+          setAppointmentsError(
+            logAndFormatFirestoreFailure(
+              err,
+              OperationType.LIST,
+              'appointments',
+              'Unable to load your booked appointments right now.'
+            )
+          );
+        }
+      }
+
+      try {
         const q = query(collection(db, 'saved_care'), where('userId', '==', uid), limit(25));
         const snap = await getDocs(q);
         if (active) {
@@ -275,7 +332,7 @@ export default function AuthExperience({
     return () => {
       active = false;
     };
-  }, [authReady, profileReady, user, dedicatedAdminView]);
+  }, [authReady, profileReady, user, isAdminOnlyView]);
 
   async function handleGoogleSignIn() {
     setSigningIn(true);
@@ -295,13 +352,43 @@ export default function AuthExperience({
     setProfileNotice('');
     setProfileError('');
     setCareError('');
+    setAppointmentsError('');
     try {
       await logOut();
       setSavedItems([]);
+      setAppointments([]);
     } catch (err) {
       setAuthError(formatAuthError(err));
     } finally {
       setSigningOut(false);
+    }
+  }
+
+  async function cancelPatientAppointment(id: string) {
+    if (!user || !user.emailVerified) return;
+    setCancellingId(id);
+    setAppointmentsError('');
+    const before = appointments;
+    setAppointments((prev) =>
+      prev.map((apt) => (apt.id === id ? { ...apt, status: 'cancelled' } : apt))
+    );
+    try {
+      await updateDoc(doc(db, 'appointments', id), {
+        status: 'cancelled',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      setAppointments(before);
+      setAppointmentsError(
+        logAndFormatFirestoreFailure(
+          err,
+          OperationType.UPDATE,
+          `appointments/${id}`,
+          'Unable to cancel this appointment right now.'
+        )
+      );
+    } finally {
+      setCancellingId('');
     }
   }
 
@@ -490,8 +577,6 @@ export default function AuthExperience({
     }
   }
 
-  const isStaffMode = dedicatedAdminView || mode === 'admin';
-
   return (
     <section className={`auth-shell ${dedicatedAdminView ? 'is-admin-login' : ''}`}>
       {dedicatedAdminView && (
@@ -517,23 +602,23 @@ export default function AuthExperience({
         <div className="auth-narrative">
           {!dedicatedAdminView && (
             <div className="breadcrumbs" style={{ marginBottom: 0 }}>
-              <Link href="/">Home</Link> / Account &amp; Sign In
+              <Link href="/">Home</Link> / Patient Sign In
             </div>
           )}
 
           <div className="auth-copy">
             <span className="eyebrow">
-              {isStaffMode ? 'Staff & administration' : 'Patient & family access'}
+              {isAdminOnlyView ? 'Owner & administration' : 'Patient & family portal'}
             </span>
             <h1>
-              {isStaffMode
+              {isAdminOnlyView
                 ? 'Authorised access to hospital operations.'
-                : 'Your care preferences, saved in one place.'}
+                : 'Sign in for appointments and care preferences.'}
             </h1>
             <p>
-              {isStaffMode
-                ? 'Sign in with an authorised hospital Google account to manage appointment queues, clinical profiles, and service enquiries.'
-                : 'Sign in securely with Google to keep your preferred JD Hospital location, consultation language, and bookmarked specialists ready before your next visit.'}
+              {isAdminOnlyView
+                ? 'Sign in with an owner-authorised Google account to manage hospital operations, appointment queues, and clinical content.'
+                : 'Sign in securely with Google to book specialist appointments, track visit confirmations, and save your preferred JD Hospital location.'}
             </p>
           </div>
 
@@ -545,8 +630,7 @@ export default function AuthExperience({
               <span>
                 <strong>Verified Google identity</strong>
                 <small>
-                  Zero password fatigue. Protected by Firebase Authentication and per-user
-                  Firestore data isolation.
+                  Protected by Firebase Authentication and per-user Firestore data isolation.
                 </small>
               </span>
             </div>
@@ -555,10 +639,10 @@ export default function AuthExperience({
                 <CalendarDays size={18} />
               </span>
               <span>
-                <strong>Faster care coordination</strong>
+                <strong>Authenticated appointment booking</strong>
                 <small>
-                  Keep your preferred hospital and saved specialists accessible whenever you
-                  return to book.
+                  Patient login is required before reserving a consultation slot so your bookings
+                  stay private and verified.
                 </small>
               </span>
             </div>
@@ -567,18 +651,18 @@ export default function AuthExperience({
                 <Stethoscope size={18} />
               </span>
               <span>
-                <strong>Guest access always available</strong>
+                <strong>Dedicated patient workspace</strong>
                 <small>
-                  You can search doctors, check appointment status, or request urgent help
-                  without signing in.
+                  Keep your preferred campus, mobile number, upcoming visits, and saved specialists
+                  ready anytime.
                 </small>
               </span>
             </div>
           </div>
 
           <div className="notice">
-            <strong>Medical safety:</strong> Account sign-in is for care coordination only.
-            For urgent symptoms, call <strong>112</strong> or visit your nearest{' '}
+            <strong>Medical safety:</strong> Patient sign-in is for care coordination only. For
+            urgent symptoms, call <strong>112</strong> or visit your nearest{' '}
             <Link href="/emergency" className="auth-inline-link">
               emergency department
             </Link>
@@ -588,37 +672,6 @@ export default function AuthExperience({
 
         <div className="auth-panel">
           <div className="auth-card">
-            {!dedicatedAdminView && (
-              <div className="auth-tabs" role="tablist" aria-label="Portal access mode">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'patient'}
-                  className={mode === 'patient' ? 'active' : ''}
-                  onClick={() => {
-                    setMode('patient');
-                    setAuthError('');
-                  }}
-                >
-                  <HeartPulse size={16} />
-                  <span>Patient portal</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'admin'}
-                  className={mode === 'admin' ? 'active' : ''}
-                  onClick={() => {
-                    setMode('admin');
-                    setAuthError('');
-                  }}
-                >
-                  <ShieldCheck size={16} />
-                  <span>Staff &amp; admin</span>
-                </button>
-              </div>
-            )}
-
             {!authReady || (user && !profileReady) ? (
               <div className="auth-loading">
                 <Loader2 className="spin" />
@@ -627,17 +680,17 @@ export default function AuthExperience({
             ) : !user ? (
               <div className="auth-signin-view">
                 <span className="eyebrow">
-                  {isStaffMode ? 'Restricted workspace' : 'Firebase Authentication'}
+                  {isAdminOnlyView ? 'Owner & admin sign in' : 'Patient sign in'}
                 </span>
                 <h2>
-                  {isStaffMode
+                  {isAdminOnlyView
                     ? 'Sign in to JD Hospital Admin'
-                    : 'Sign in or create your account'}
+                    : 'Sign in to Patient Portal'}
                 </h2>
                 <p className="auth-subcopy">
-                  {isStaffMode
+                  {isAdminOnlyView
                     ? 'Continue with your authorised hospital Google account. Access is verified against the hospital administration registry.'
-                    : 'Continue with Google to automatically set up your private JD Hospital profile.'}
+                    : 'Continue with Google to access your patient profile and book appointments.'}
                 </p>
 
                 <button
@@ -667,7 +720,9 @@ export default function AuthExperience({
                 )}
 
                 <div className="auth-divider">
-                  <span>{dedicatedAdminView ? 'Need patient access?' : 'Or continue without signing in'}</span>
+                  <span>
+                    {dedicatedAdminView ? 'Are you a patient?' : 'Explore care directories'}
+                  </span>
                 </div>
 
                 <div className="auth-guest-links">
@@ -675,23 +730,23 @@ export default function AuthExperience({
                     <Link href="/auth">
                       <span>
                         <strong>Open Patient Account Portal</strong>
-                        <small>Sign in for patient preferences and saved doctors</small>
+                        <small>Patients sign in here to book and manage visits</small>
                       </span>
                       <ArrowRight size={16} />
                     </Link>
                   ) : (
                     <>
-                      <Link href="/book-appointment">
+                      <Link href="/doctors">
                         <span>
-                          <strong>Book an appointment</strong>
-                          <small>Choose a specialist and live time slot</small>
+                          <strong>Browse specialists</strong>
+                          <small>Explore doctors by specialty, hospital and language</small>
                         </span>
                         <ArrowRight size={16} />
                       </Link>
-                      <Link href="/appointment-status">
+                      <Link href="/hospitals">
                         <span>
-                          <strong>Check appointment status</strong>
-                          <small>Look up with your reference ID and mobile</small>
+                          <strong>Explore hospital campuses</strong>
+                          <small>Nagpur, Pune and Mumbai locations and emergency lines</small>
                         </span>
                         <ArrowRight size={16} />
                       </Link>
@@ -716,9 +771,7 @@ export default function AuthExperience({
                   </div>
                   <div className="auth-identity-meta">
                     <strong>{displayName || user.displayName || 'JD Hospital User'}</strong>
-                    <span>
-                      {user.email} · {isAdmin ? 'Authorised Admin' : 'Patient Account'}
-                    </span>
+                    <span>{user.email} · Patient Portal</span>
                   </div>
                   <button
                     type="button"
@@ -742,13 +795,30 @@ export default function AuthExperience({
                   <div className="form-error" role="alert">
                     <AlertTriangle size={18} />
                     <span>
-                      Your Google account email is not marked as verified. Verify your email
-                      to enable saved preferences and administrative access.
+                      Your Google account email is not marked as verified. Verify your email to
+                      book appointments and save preferences.
                     </span>
                   </div>
                 )}
 
-                {adminChecked && isAdmin && (
+                {!isAdminOnlyView && safeNext && user.emailVerified && (
+                  <div className="auth-admin-banner">
+                    <div>
+                      <UserCheck size={18} />
+                      <span>
+                        <strong>Signed in — ready to continue</strong>
+                        <small>Proceed back to complete your appointment request.</small>
+                      </span>
+                    </div>
+                    <div className="auth-admin-actions">
+                      <Link href={safeNext} className="btn btn-primary">
+                        Continue to booking <ArrowRight size={16} />
+                      </Link>
+                    </div>
+                  </div>
+                )}
+
+                {isAdminOnlyView && adminChecked && isAdmin && (
                   <div className="auth-admin-banner">
                     <div>
                       <UserCheck size={18} />
@@ -767,20 +837,20 @@ export default function AuthExperience({
                       <Link href="/admin" className="btn btn-primary">
                         Admin dashboard <ArrowRight size={16} />
                       </Link>
-                      <Link href="/admin/content" className="btn btn-secondary">
-                        Manage content
+                      <Link href="/staff" className="btn btn-secondary">
+                        Doctor &amp; Staff Portal
                       </Link>
                     </div>
                   </div>
                 )}
 
-                {isStaffMode && adminChecked && !isAdmin && (
+                {isAdminOnlyView && adminChecked && !isAdmin && (
                   <>
                     <div className="form-error" role="alert">
                       <AlertTriangle size={18} />
                       <span>
                         The signed-in account ({user.email}) is not authorised for hospital
-                        administration.
+                        administration. Patients must use the Patient Portal.
                       </span>
                     </div>
                     <div className="auth-form-actions" style={{ marginTop: 14 }}>
@@ -793,25 +863,14 @@ export default function AuthExperience({
                         <GoogleMark />
                         <span>Switch Google account</span>
                       </button>
-                      {dedicatedAdminView ? (
-                        <Link href="/auth" className="btn btn-secondary" style={{ width: '100%' }}>
-                          Go to Patient Portal <ArrowRight size={16} />
-                        </Link>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          style={{ width: '100%' }}
-                          onClick={() => setMode('patient')}
-                        >
-                          Switch to Patient Portal
-                        </button>
-                      )}
+                      <Link href="/auth" className="btn btn-secondary" style={{ width: '100%' }}>
+                        Go to Patient Portal <ArrowRight size={16} />
+                      </Link>
                     </div>
                   </>
                 )}
 
-                {!isStaffMode && (
+                {!isAdminOnlyView && (
                   <>
                     <form className="auth-profile-form" onSubmit={saveProfile}>
                       <div className="auth-section-head">
@@ -913,6 +972,64 @@ export default function AuthExperience({
                         </Link>
                       </div>
                     </form>
+
+                    <div className="auth-saved-care">
+                      <div className="auth-section-head">
+                        <h3>My appointments</h3>
+                        <span>{appointments.length} booked</span>
+                      </div>
+
+                      {appointmentsError && (
+                        <div className="form-error" role="alert">
+                          <AlertTriangle size={18} />
+                          <span>{appointmentsError}</span>
+                        </div>
+                      )}
+
+                      {appointments.length ? (
+                        <ul className="auth-saved-list">
+                          {appointments.map((apt) => (
+                            <li key={apt.id}>
+                              <Link href="/appointment-status">
+                                <CalendarDays size={16} />
+                                <span>
+                                  <strong>
+                                    {apt.doctorName} · {apt.appointmentDate} at{' '}
+                                    {apt.appointmentTime}
+                                  </strong>
+                                  <small>
+                                    {apt.appointmentNumber} · {apt.hospitalName} ·{' '}
+                                    {apt.consultationType} ·{' '}
+                                    <span className={`status-pill ${apt.status}`}>
+                                      {apt.status}
+                                    </span>
+                                  </small>
+                                </span>
+                              </Link>
+                              {(apt.status === 'pending' || apt.status === 'confirmed') && (
+                                <button
+                                  type="button"
+                                  aria-label={`Cancel ${apt.appointmentNumber}`}
+                                  title="Cancel appointment"
+                                  disabled={cancellingId === apt.id}
+                                  onClick={() => cancelPatientAppointment(apt.id)}
+                                >
+                                  <XCircle size={16} />
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="auth-empty-note">
+                          No appointments booked yet.{' '}
+                          <Link href="/book-appointment" className="auth-inline-link">
+                            Book your first appointment
+                          </Link>
+                          .
+                        </p>
+                      )}
+                    </div>
 
                     <div className="auth-saved-care">
                       <div className="auth-section-head">
@@ -1024,7 +1141,8 @@ export default function AuthExperience({
                         </ul>
                       ) : (
                         <p className="auth-empty-note">
-                          Bookmark a specialist, hospital, specialty, or package above for quick access.
+                          Bookmark a specialist, hospital, specialty, or package above for quick
+                          access.
                         </p>
                       )}
                     </div>

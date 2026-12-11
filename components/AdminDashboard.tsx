@@ -237,8 +237,9 @@ export default function AdminDashboard({
           {[
             ['Overview', '#dashboard'],
             ['Appointments', '#appointments'],
+            ['Doctor & Staff Portal', '/staff'],
             ['Content manager', '/admin/content'],
-            ['Account portal', '/auth'],
+            ['Patient portal', '/auth'],
             ['Public website', '/'],
           ].map(([x, href], i) => (
             <a className={i === 1 ? 'active' : ''} href={href} key={x}>
