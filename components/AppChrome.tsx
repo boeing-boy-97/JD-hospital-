@@ -1,3 +1,3 @@
 'use client';
-import {usePathname} from 'next/navigation';import {Header,Footer,MobileBar} from './SiteShell';import AICallLauncher from './AICallLauncher';
-export default function AppChrome({children}:{children:React.ReactNode}){const path=usePathname();if(path.startsWith('/admin'))return <main id="main">{children}</main>;return <><Header/><main id="main">{children}</main><Footer/><MobileBar/><AICallLauncher/></>}
+import {usePathname} from 'next/navigation';import {Header,Footer,MobileBar} from './SiteShell';import AICallLauncher from './AICallLauncher';import FirebaseProvider,{FirebaseErrorBoundary} from './FirebaseProvider';
+export default function AppChrome({children}:{children:React.ReactNode}){const path=usePathname();const content=path.startsWith('/admin')?<main id="main">{children}</main>:<><Header/><main id="main">{children}</main><Footer/><MobileBar/><AICallLauncher/></>;return <FirebaseProvider><FirebaseErrorBoundary>{content}</FirebaseErrorBoundary></FirebaseProvider>}

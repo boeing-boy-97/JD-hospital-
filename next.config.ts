@@ -1,5 +1,6 @@
 import type { NextConfig } from 'next';
 const nextConfig:NextConfig={
+ output:'standalone',
  images:{
   formats:['image/avif','image/webp'],
   remotePatterns:[
@@ -7,7 +8,7 @@ const nextConfig:NextConfig={
    {protocol:'https',hostname:'images.pexels.com',pathname:'/photos/**'}
   ]
  },
- allowedDevOrigins:['*.e2b.app'],
+ allowedDevOrigins:['*.e2b.app','*.run.app'],
  poweredByHeader:false,
  async headers(){return [{source:'/(.*)',headers:[
   {key:'X-Content-Type-Options',value:'nosniff'},

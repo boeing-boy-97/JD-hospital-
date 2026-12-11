@@ -38,3 +38,31 @@ img,svg,video{max-width:100%}
  .article-hero h1{font-size:2.35rem}
  .article-actions .btn{flex:1 1 calc(50% - 7px);justify-content:center}
 }
+
+@media(max-width:1240px){
+ .header .container{gap:16px}
+ .nav{gap:13px}
+}
+
+@media(max-width:1140px){
+ .nav{display:none}
+ .menu-btn{display:block}
+ .header-actions{margin-left:auto}
+}
+
+@media(max-width:960px){
+ .auth-grid{grid-template-columns:1fr;gap:30px}
+ .auth-shell{padding:36px 0 60px}
+ .auth-shell.is-admin-login{padding-top:20px}
+}
+
+@media(max-width:760px){
+ .header .header-auth-link{display:none}
+}
+
+@media(max-width:560px){
+ .auth-card{padding:20px}
+ .auth-identity-row{flex-wrap:wrap}
+ .auth-bookmark-bar{flex-direction:column}
+ .auth-admin-topbar{flex-direction:column;align-items:flex-start}
+}
