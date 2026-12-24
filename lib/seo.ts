@@ -9,6 +9,7 @@ export const DEFAULT_OG_IMAGE = '/images/hero-consultation.jpg';
 export const SITE_LOGO_PATH = '/brand/jd-hospital-logo.svg';
 export const SITE_PHONE = '+91-712-400-7000';
 export const SITE_EMAIL = 'care@jdhospital.in';
+export const DEFAULT_SITE_URL = 'https://jdhospitaal.vercel.app';
 export const GOOGLE_SITE_VERIFICATION = 'ptYnnxOeGVJcXCOD6nBOUo0ROVXtXkpCQHZHIOsvLB0';
 
 function normalizeOrigin(raw: string | undefined): string | null {
@@ -27,10 +28,8 @@ function normalizeOrigin(raw: string | undefined): string | null {
 export function getSiteUrl(): string {
   return (
     normalizeOrigin(process.env.NEXT_PUBLIC_SITE_URL) ||
-    normalizeOrigin(process.env.APP_URL) ||
     normalizeOrigin(process.env.VERCEL_PROJECT_PRODUCTION_URL) ||
-    normalizeOrigin(process.env.VERCEL_URL) ||
-    'http://localhost:3000'
+    DEFAULT_SITE_URL
   );
 }
 
