@@ -2,10 +2,13 @@ import Link from 'next/link';
 import Image from 'next/image';
 import {ArrowRight,Search,CalendarDays,Building2,Siren,HeartPulse,Brain,Bone,Ribbon,Activity,Droplets,Wind,Stethoscope,ShieldCheck,CheckCircle2,PlayCircle,BookOpen,HousePlus,MapPin} from 'lucide-react';
 import {getDoctors,getSpecialties,getHospitals,getPackages,getArticles,getServices,getVideos,getPatientStories,getSiteMetrics} from '@/lib/repositories';
+import {SITE_DESCRIPTION,SITE_TITLE,buildPageMetadata,buildWebSiteJsonLd} from '@/lib/seo';
 import HeroDiscovery from '@/components/HeroDiscovery';
+export const metadata=buildPageMetadata({title:SITE_TITLE,description:SITE_DESCRIPTION,path:'/',absoluteTitle:true});
 const icons:any={HeartPulse,Brain,Bone,Ribbon,Activity,Droplets,Wind,Stethoscope};
 const Updating=({label}:{label:string})=><div className="empty compact"><h3>{label} is being updated.</h3><p>Please contact our care team for current information.</p><Link className="btn btn-secondary" href="/contact">Contact us</Link></div>;
-export default async function Home(){const [doctors,specialties,hospitals,packages,articles,services,videos,stories,metrics]=await Promise.all([getDoctors(),getSpecialties(),getHospitals(),getPackages(),getArticles(),getServices(),getVideos(),getPatientStories(),getSiteMetrics()]);return <>
+export default async function Home(){const [doctors,specialties,hospitals,packages,articles,services,videos,stories,metrics]=await Promise.all([getDoctors(),getSpecialties(),getHospitals(),getPackages(),getArticles(),getServices(),getVideos(),getPatientStories(),getSiteMetrics()]);const websiteSchema=buildWebSiteJsonLd();return <>
+<script type="application/ld+json" dangerouslySetInnerHTML={{__html:JSON.stringify(websiteSchema)}}/>
 <section className="hero hero-v2"><div className="container hero-grid"><div className="hero-content"><span className="eyebrow">Advanced care <b>•</b> Human compassion</span><h1>Expert Care. Advanced Medicine. <span>A Healthier Tomorrow.</span></h1><p>Connect with experienced specialists, trusted hospitals and comprehensive care designed around your health journey.</p><div className="hero-buttons"><Link className="btn btn-primary" href="/doctors">Find a doctor <ArrowRight/></Link><Link className="btn btn-secondary" href="/book-appointment">Book an appointment</Link></div><Link className="emergency-text" href="/emergency"><Siren/> 24/7 emergency care <ArrowRight/></Link></div><div className="hero-visual"><Image src="/images/hero-consultation.jpg" loading="eager" fetchPriority="high" sizes="(max-width: 760px) 100vw, 52vw" width={1800} height={1200} alt="Doctor consulting with a patient in a modern hospital room"/><div className="hero-caption"><ShieldCheck/><span><strong>Specialist care</strong><small>Across multiple disciplines</small></span></div></div></div>
 <HeroDiscovery locations={[...new Set(hospitals.map(h=>h.city))]} specialties={specialties.map(s=>({slug:s.slug,name:s.name}))}/></section>
 
